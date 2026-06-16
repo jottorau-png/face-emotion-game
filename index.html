@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>찰칵! 얼굴 변형 표정 놀이 🎮</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Jua&display=swap" rel="stylesheet">
+    
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+
+    <style>
+        body {
+            font-family: 'Jua', sans-serif;
+            background: linear-gradient(135deg, #FFDEE9 0%, #B5FFFC 100%);
+            user-select: none;
+        }
+        .game-box {
+            border: 6px solid #333;
+            box-shadow: 8px 8px 0px #333;
+        }
+        .arcade-btn {
+            transition: transform 0.1s, box-shadow 0.1s;
+            box-shadow: 0px 6px 0px #222;
+        }
+        .arcade-btn:active {
+            transform: translateY(4px);
+            box-shadow: 0px 2px 0px #222;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-center p-4">
+
+    <div class="text-center mb-6">
+        <h1 class="text-5xl text-indigo-600 tracking-wider drop-shadow-[3px_3px_0_rgba(255,255,255,1)] mb-2">
+            🎮 신나는 얼굴 변형 표정 게임 🎮
+        </h1>
+        <p class="text-gray-700 text-xl">카메라를 보며 왼쪽 캐릭터의 표정을 똑같이 따라해 보세요!</p>
+    </div>
+
+    <div class="w-full max-w-6xl grid grid-cols-1 md:grid-cols-2 gap-8 items-stretch">
+        
+        <div class="game-box bg-white rounded-3xl p-6 flex flex-col items-center justify-between text-center min-h-[450px]">
+            <div class="bg-yellow-300 w-full py-2 rounded-xl border-4 border-black shadow-md">
+                <h2 class="text-2xl text-black">따라할 표정 가이드</h2>
+            </div>
+            
+            <div id="target-display" class="my-8 transform scale-125 transition-all duration-300">
+                <div id="target-emoji" class="text-9xl animate-bounce">😊</div>
+                <div id="target-name" class="text-4xl font-bold mt-4 text-pink-500">웃는 표정</div>
+            </div>
+
+            <div class="bg-blue-100 border-4 border-blue-400 p-3 rounded-xl w-full">
+                <p id="target-tip" class="text-blue-800 text-lg">입꼬리를 귀에 걸듯이 활짝 웃어보세요! 입이 거대해집니다!</p>
+            </div>
+        </div>
+
+        <div class="game-box bg-slate-900 rounded-3xl p-4 flex flex-col items-center justify-center relative min-h-[450px] overflow-hidden">
+            <video id="webcam" class="hidden" autoplay playsinline></video>
+            
+            <canvas id="gameCanvas" class="w-full h-full rounded-2xl border-4 border-white bg-black max-w-[640px] max-h-[480px] scale-x-[-1]"></canvas>
+
+            <div class="absolute top-8 left-8 bg-black/70 border-2 border-green-400 text-green-400 px-4 py-2 rounded-full text-xl flex items-center gap-2 pointer-events-none">
+                <span>⚡ 매치율:</span>
+                <span id="score-text" class="font-bold text-2xl">0%</span>
+            </div>
+
+            <div id="success-banner" class="absolute inset-0 bg-black/60 flex items-center justify-center hidden pointer-events-none z-10">
+                <h2 class="text-6xl text-yellow-300 font-bold tracking-widest uppercase animate-ping">SUCCESS!!! 🎉</h2>
+            </div>
+
+            <div id="loading" class="absolute text-white text-xl bg-black/80 px-6 py-3 rounded-xl border border-gray-500">
+                🤖 AI가 카메라와 얼굴을 연결하고 있어요...
+            </div>
+        </div>
+
+    </div>
+
+    <div class="mt-8 flex flex-wrap justify-center gap-6">
+        <button onclick="changeMode('smile')" class="arcade-btn bg-emerald-400 hover:bg-emerald-500 text-black text-2xl font-bold px-8 py-4 rounded-2xl border-4 border-black">
+            😊 웃는 표정 만들기
+        </button>
+        <button onclick="changeMode('sad')" class="arcade-btn bg-sky-400 hover:bg-sky-500 text-black text-2xl font-bold px-8 py-4 rounded-2xl border-4 border-black">
+            😭 슬픈 표정 만들기
+        </button>
+        <button onclick="changeMode('angry')" class="arcade-btn bg-rose-400 hover:bg-rose-500 text-black text-2xl font-bold px-8 py-4 rounded-2xl border-4 border-black">
+            😡 화난 표정 만들기
+        </button>
+    </div>
+
+    <div class="mt-8 max-w-2xl text-center text-gray-600 bg-white/50 p-4 rounded-xl text-sm border border-gray-300">
+        💡 <b>얼굴 변형 특징:</b> 웃으면 입이 커지고, 슬프면 눈물 폭포가 흐르며, 화가 나면 얼굴이 시뻘개지며 이마에 불꽃이 튑니다!<br>
+        카메라 화면은 거울처럼 반전되어 보입니다. 얼굴을 화면 가득 채워주세요.
+    </div>
+
+    <script>
+        const videoElement = document.getElementById('webcam');
+        const canvasElement = document.getElementById('gameCanvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const loadingEl = document.getElementById('loading');
+        const scoreText = document.getElementById('score-text');
+        const successBanner = document.getElementById('success-banner');
+
+        // 게임 모드 설정 데이터
+        let currentMode = 'smile';
+        const modes = {
+            smile: { emoji: '😊', name: '웃는 표정', tip: '입꼬리를 양옆으로 쭉 올리세요! 내 입이 엄청나게 커져요!', color: 'text-pink-500' },
+            sad: { emoji: '😭', name: '슬픈 표정', tip: '눈썹을 찌푸리고 입꼬리를 내려보세요! 눈에서 콰르르 눈물이 납니다!', color: 'text-sky-500' },
+            angry: { emoji: '😡', name: '화난 표정', tip: '미간을 강하게 찌푸려 보세요! 얼굴이 뜨거워지며 화가 납니다!', color: 'text-rose-500' }
+        };
+
+        let currentScore = 0;
+        let isSuccess = false;
+
+        // Web Audio API 사운드 생성기 (이펙트용)
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        function playSound(type) {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+
+            if (type === 'click') {
+                osc.type = 'sine'; osc.frequency.setValueAtTime(400, audioCtx.currentTime);
+                gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.1);
+            } else if (type === 'success') {
+                // 도-미-솔-도 아르페지오 성공음
+                const now = audioCtx.currentTime;
+                [523.25, 659.25, 783.99, 1046.50].forEach((freq, i) => {
+                    const o = audioCtx.createOscillator();
+                    const g = audioCtx.createGain();
+                    o.connect(g); g.connect(audioCtx.destination);
+                    o.frequency.setValueAtTime(freq, now + i * 0.1);
+                    g.gain.setValueAtTime(0.1, now + i * 0.1);
+                    g.gain.exponentialRampToValueAtTime(0.01, now + i * 0.1 + 0.2);
+                    o.start(now + i * 0.1); o.stop(now + i * 0.1 + 0.2);
+                });
+            }
+        }
+
+        // 모드 변경 함수
+        function changeMode(mode) {
+            if(audioCtx.state === 'suspended') audioCtx.resume();
+            playSound('click');
+            currentMode = mode;
+            isSuccess = false;
+            successBanner.classList.add('hidden');
+            
+            // 왼쪽 UI 업데이트
+            document.getElementById('target-emoji').innerText = modes[mode].emoji;
+            document.getElementById('target-name').innerText = modes[mode].name;
+            document.getElementById('target-name').className = `text-4xl font-bold mt-4 ${modes[mode].color}`;
+            document.getElementById('target-tip').innerText = modes[mode].tip;
+        }
+
+        // 눈물 등의 애니메이션 카운터
+        let frameCount = 0;
+
+        // 미디어파이프 얼굴 랜드마크 분석 결과 콜백
+        function onResults(results) {
+            // 최초 로딩 메시지 숨기기
+            if (loadingEl) loadingEl.style.display = 'none';
+            frameCount++;
+
+            // 캔버스 크기 동기화
+            if(canvasElement.width !== videoElement.videoWidth) {
+                canvasElement.width = videoElement.videoWidth || 640;
+                canvasElement.height = videoElement.videoHeight || 480;
+            }
+
+            canvasCtx.save();
+            // 기본 카메라 화면 그리기
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+            canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+            if (results.multiFaceLandmarks && results.multiFaceLandmarks.length > 0) {
+                const landmarks = results.multiFaceLandmarks[0];
+                const w = canvasElement.width;
+                const h = canvasElement.height;
+
+                // 주요 얼굴 부위 좌표 추출 계산 함수
+                const getPt = (idx) => ({ x: landmarks[idx].x * w, y: landmarks[idx].y * h });
+
+                // 얼굴 특징점 정의 (MediaPipe Mesh ID 활용)
+                const mouthLeft = getPt(61);
+                const mouthRight = getPt(291);
+                const mouthTop = getPt(0);
+                const mouthBottom = getPt(17);
+                const leftEye = getPt(159);
+                const rightEye = getPt(386);
+                const leftBrow = getPt(70);
+                const rightBrow = getPt(300);
+
+                // 실시간 수치 및 매치 점수 계산기
+                let matchScore = 0;
+
+                if (currentMode === 'smile') {
+                    // 입 가로 폭 및 상하 비율 분석
+                    const mouthWidth = Math.hypot(mouthRight.x - mouthLeft.x, mouthRight.y - mouthLeft.y);
+                    const faceWidth = Math.hypot(getPt(234).x - getPt(454).x, getPt(234).y - getPt(454).y);
+                    const smileRatio = mouthWidth / faceWidth;
+                    
+                    // 기준 수치를 넘으면 점수 반영
+                    matchScore = Math.min(100, Math.max(0, Math.floor((smileRatio - 0.22) * 600)));
+
+                    // 💥 [얼굴 변형] 입 주변을 거대하게 확대/왜곡시킴
+                    const mouthCenterX = (mouthLeft.x + mouthRight.x) / 2;
+                    const mouthCenterY = (mouthTop.y + mouthBottom.y) / 2;
+                    const size = mouthWidth * 1.3;
+
+                    canvasCtx.drawImage(
+                        canvasElement, 
+                        mouthCenterX - size/2, mouthCenterY - size/2, size, size, // 소스 영역
+                        mouthCenterX - (size*1.5)/2, mouthCenterY - (size*1.5)/2, size*1.5, size*1.5 // 대폭 확대 영역
+                    );
+
+                    // 아기자기한 이펙트 추가 (양 볼에 웃음 스티커 느낌 추가)
+                    canvasCtx.fillStyle = 'rgba(255, 100, 150, 0.5)';
+                    canvasCtx.beginPath();
+                    canvasCtx.arc(mouthLeft.x - 15, mouthLeft.y - 10, 15, 0, Math.PI * 2);
+                    canvasCtx.arc(mouthRight.x + 15, mouthRight.y - 10, 15, 0, Math.PI * 2);
+                    canvasCtx.fill();
+
+                } else if (currentMode === 'sad') {
+                    // 입꼬리가 내려가고 눈썹이 모이는 형태 계산
+                    const mouthHeight = Math.hypot(mouthBottom.y - mouthTop.y, mouthBottom.x - mouthTop.x);
+                    const mouthWidth = Math.hypot(mouthRight.x - mouthLeft.x, mouthRight.y - mouthLeft.y);
+                    const sadRatio = mouthHeight / mouthWidth;
+
+                    matchScore = Math.min(100, Math.max(0, Math.floor((sadRatio - 0.15) * 400)));
+
+                    // 💥 [얼굴 변형] 눈 밑에서 아래로 쏟아지는 만화적 눈물 폭포 왜곡/합성
+                    canvasCtx.fillStyle = 'rgba(56, 189, 248, 0.8)';
+                    
+                    // 왼쪽 눈물 흘리기
+                    const tearDropY1 = leftEye.y + ((frameCount * 8) % 150);
+                    canvasCtx.beginPath();
+                    canvasCtx.rect(leftEye.x - 10, leftEye.y, 20, tearDropY1 - leftEye.y);
+                    canvasCtx.fill();
+
+                    // 오른쪽 눈물 흘리기
+                    const tearDropY2 = rightEye.y + (((frameCount + 10) * 8) % 150);
+                    canvasCtx.beginPath();
+                    canvasCtx.rect(rightEye.x - 10, rightEye.y, 20, tearDropY2 - rightEye.y);
+                    canvasCtx.fill();
+
+                    // 눈물 고인 효과 (눈 아래 타원 블루 왜곡 필터 느낌)
+                    canvasCtx.fillStyle = 'rgba(0, 150, 255, 0.4)';
+                    canvasCtx.beginPath();
+                    canvasCtx.arc(leftEye.x, leftEye.y + 10, 15, 0, Math.PI, false);
+                    canvasCtx.arc(rightEye.x, rightEye.y + 10, 15, 0, Math.PI, false);
+                    canvasCtx.fill();
+
+                } else if (currentMode === 'angry') {
+                    // 눈썹과 눈 사이의 거리가 좁혀지는지 분석
+                    const browDist = Math.hypot(leftBrow.x - leftEye.x, leftBrow.y - leftEye.y);
+                    const faceHeight = Math.hypot(getPt(10).y - getPt(152).y, getPt(10).x - getPt(152).x);
+                    const angryRatio = browDist / faceHeight;
+
+                    // 좁아질수록 분노 수치 업
+                    matchScore = Math.min(100, Math.max(0, Math.floor((0.14 - angryRatio) * 1200)));
+
+                    // 💥 [얼굴 변형] 얼굴 전체 붉은 불타오르는 분노 그라데이션 필터
+                    const faceCenterX = getPt(5).x;
+                    const faceCenterY = getPt(5).y;
+                    
+                    let gradient = canvasCtx.createRadialGradient(faceCenterX, faceCenterY, 30, faceCenterX, faceCenterY, w*0.4);
+                    gradient.addColorStop(0, 'rgba(255, 0, 0, 0.4)');
+                    gradient.addColorStop(1, 'rgba(255, 100, 0, 0)');
+                    canvasCtx.fillStyle = gradient;
+                    canvasCtx.fillRect(0, 0, w, h);
+
+                    // 분노 마크 💢 그리기 만화 효과 (이마 주변)
+                    canvasCtx.font = "bold 40px Arial";
+                    canvasCtx.fillStyle = "red";
+                    if (frameCount % 20 < 10) {
+                        canvasCtx.fillText("💢", leftBrow.x - 40, leftBrow.y - 30);
+                        canvasCtx.fillText("🔥", rightBrow.x + 10, rightBrow.y - 30);
+                    }
+                }
+
+                // 점수 화면에 매김
+                currentScore = matchScore;
+                scoreText.innerText = `${currentScore}%`;
+
+                // 100점 달성 성공 로직 처리
+                if (currentScore >= 95 && !isSuccess) {
+                    isSuccess = true;
+                    successBanner.classList.remove('hidden');
+                    playSound('success');
+                }
+            }
+
+            canvasCtx.restore();
+        }
+
+        // 미디어파이프 Face Mesh 초기화 구동 설정
+        const faceMesh = new FaceMesh({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`
+        });
+
+        faceMesh.setOptions({
+            maxNumFaces: 1,
+            refineLandmarks: true,
+            minDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.5
+        });
+        
+        faceMesh.onResults(onResults);
+
+        // 브라우저 카메라 시작 연동
+        const camera = new Camera(videoElement, {
+            onFrame: async () => {
+                await faceMesh.send({ image: videoElement });
+            },
+            width: 640,
+            height: 480
+        });
+        camera.start();
+    </script>
+</body>
+</html>
